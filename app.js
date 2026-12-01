@@ -1,6 +1,6 @@
 "use strict";
 /* ===== Workshop Bill: core (login, bill screen, tabs, print, awaaz, offline) ===== */
-const VER=25;
+const VER=26;
 const SUPA="https://nkfxdznmzsrsircqutda.supabase.co";
 const ANON="sb_publishable_IpyjtvFcq_gEgw4w5TBhyg_i4uOpJ6O";
 const M_TR="gpt-4o-transcribe",M_CH="gpt-4o-mini";
@@ -164,7 +164,7 @@ function renderTabs(){
   const el=$("tabs");el.innerHTML="";
   jobs.forEach((j,i)=>{
     const b=document.createElement("button");b.className="tab"+(i===ji?" on":"");
-    const t=document.createElement("span");t.textContent=(i===ji?cj.bike:j.bike)||"New Bikes";b.append(t);
+    const t=document.createElement("span");t.textContent=(j.editId?"✏️ ":"")+((i===ji?cj.bike:j.bike)||"New Bikes");b.append(t);
     b.onclick=()=>{if(i!==ji)switchTo(i)};
     if(i===ji){const c=document.createElement("span");c.className="cl";c.textContent="✕";
       c.onclick=e=>{e.stopPropagation();
@@ -333,15 +333,28 @@ async function syncPending(){
 }
 window.addEventListener("online",()=>{if(S&&ME&&pendList().length)loadBills().catch(()=>{})});
 
+let saveBusy=false;
 async function saveBill(){
+  if(saveBusy){say("Save ho raha hai, intezar karein...");return false}
+  saveBusy=true;
+  try{return await saveBill2()}finally{saveBusy=false}
+}
+async function saveBill2(){
   if(!cj.work.length&&!cj.parts.length){say("Pehle kaam ya parts daalein");return false}
   if(cj.saved)return true;
+  /* edit wala purana bill ab maujood hi nahi (mita diya gaya) to ye naya bill hai */
+  if(cj.editId&&!bills.some(b=>b.id===cj.editId)){cj.editId=null;cj.prevKeep=0;saveJobs()}
   readFields();
   const tt=total(),dc=discV(),pv=prevV(),pay=tt-dc+pv,paid=paidV();
   const row={bike:cj.bike.trim(),work:strip(cj.work),parts:strip(cj.parts),total:tt,discount:dc,prev_due:pv,paid,cust_name:cj.name.trim(),cust_phone:cj.phone.trim(),next_service:cj.nextS?addD(cj.nextS):null};
   if(cj.editId){
     const old=bills.find(b=>b.id===cj.editId);if(old)await stockApply(old.parts,1,"edit");
-    await db("bills?id=eq."+cj.editId,{method:"PATCH",headers:MIN,body:JSON.stringify(row)});
+    const upd=await db("bills?id=eq."+cj.editId,{method:"PATCH",headers:{Prefer:"return=representation"},body:JSON.stringify(row)});
+    if(!upd||!upd.length){
+      if(old)await stockApply(old.parts,-1,"edit");
+      cj.editId=null;cj.prevKeep=0;saveJobs();
+      throw new Error("Purana bill nahi mila. Dobara Save dabayein, naya bill ban jayega");
+    }
     await stockApply(cj.parts,-1,"sale");
   }else{
     const o2=cj.parts.filter(p=>p.o).map(x=>({bike:row.bike,item:x.n,shop:x.s||"",price:x.p}));
@@ -549,7 +562,7 @@ function delBtn(x){
   const b=btn("🗑️",async()=>{
     if(!b.dataset.s){b.dataset.s=1;b.textContent="Pakka?";b.style.background="#b42318";
       setTimeout(()=>{b.dataset.s="";b.textContent="🗑️";b.style.background=""},4000);return}
-    try{await stockApply(x.parts,1,"undo");await db("bills?id=eq."+x.id,{method:"DELETE"});await loadBills();say("Bill mita di ✔")}
+    try{await stockApply(x.parts,1,"undo");await db("bills?id=eq."+x.id,{method:"DELETE"});jobs.forEach(j=>{if(j.editId===x.id){j.editId=null;j.prevKeep=0}});saveJobs();await loadBills();say("Bill mita di ✔")}
     catch(e){say("Nahi mita: "+e.message)}
   });
   return b;
@@ -742,12 +755,16 @@ async function printCV(cv){
     await send(new Uint8Array([0x1b,0x64,5]));
   }catch(e){btChar=null;throw e}
 }
+let printBusy=false;
 $("print").onclick=async()=>{
   if(!cj.work.length&&!cj.parts.length){say("Pehle kaam ya parts daalein");return}
+  if(printBusy||saveBusy){say("Ek minute, pichhla kaam chal raha hai...");return}
+  printBusy=true;
   try{
     say("Printer se jud raha hai...");await printCV(drawBill());
     try{await saveBill();say("Bill print aur save ho gayi ✔")}catch(e){say("Print ho gaya, lekin save nahi hui: "+e.message)}
   }catch(e){say(e&&e.name==="NotFoundError"?"Printer chuna nahi gaya":"Print nahi hua: "+(e.message||e))}
+  finally{printBusy=false}
 };
 
 /* ---------- naya version, offline ---------- */
