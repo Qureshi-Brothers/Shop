@@ -61,6 +61,48 @@ async function stockAdd(name,brand,qty,cost){
   stk.sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:(a.brand||"")<(b.brand||"")?-1:1);
   await logStock([{name:key,brand:br,delta:qty,why:"add"}]);
 }
+/* ---------- barcode label (Bixolon/ZPL label printer, RawBT ke zariye) ---------- */
+const LBL_KEY="lbl_size";
+const lblSize=()=>{const v=ls.get(LBL_KEY,{w:50,h:25});return{w:+v.w||50,h:+v.h||25}};
+function newCode(){
+  const used=new Set(stk.map(z=>z.barcode).filter(Boolean));let c;
+  do{c="QB"+String(Math.floor(10000000+Math.random()*89999999))}while(used.has(c));
+  return c;
+}
+const zplSafe=t=>String(t||"").replace(/[\^~]/g," ").replace(/[^\x20-\x7E]/g,"").trim();
+function labelZPL(s,code,copies){
+  const {w,h}=lblSize(),W=Math.round(w*8),H=Math.round(h*8),pad=14;
+  const fs=H>=180?26:20,bxs=fs-4;
+  const nm=zplSafe(cap(s.name)+(s.brand?" ("+cap(s.brand)+")":"")).slice(0,Math.floor((W-pad*2)/(fs*0.55)));
+  const bx=zplSafe(boxOf(s));
+  const bh=Math.max(30,H-pad*2-fs-10-26-(bx?bxs+6:0));
+  const modW=W>=360?2:1,y2=pad+fs+10;
+  return "^XA^CI0^PW"+W+"^LL"+H+"^LH0,0"
+   +"^FO"+pad+","+pad+"^A0N,"+fs+","+fs+"^FD"+nm+"^FS"
+   +"^FO"+pad+","+y2+"^BY"+modW+",3,"+bh+"^BCN,"+bh+",Y,N,N^FD"+code+"^FS"
+   +(bx?"^FO"+pad+","+(y2+bh+28)+"^A0N,"+bxs+","+bxs+"^FDBox: "+bx+"^FS":"")
+   +"^PQ"+copies+"^XZ";
+}
+async function labelPrint(s){
+  let code=s.barcode;
+  if(!code){
+    code=newCode();
+    try{await patchStock(s,{barcode:code});s.barcode=code}
+    catch(e){say("Barcode save nahi hua: "+e.message);return}
+  }
+  const n=prompt(stName(s)+"\nBarcode: "+code+"\n\nKitne label chhapne hain?","1");
+  if(n===null)return;
+  const copies=Math.min(200,Math.max(1,Math.round(+n)||1));
+  const b64=btoa(labelZPL(s,code,copies));
+  say("Label RawBT ko bheja: "+copies+" label");
+  location.href="intent:base64,"+b64+"#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;end;";
+}
+function lblSizeSet(){
+  const c=lblSize(),v=prompt("Label ka size (mm mein) chaurai x lambai, jaise 50x25",c.w+"x"+c.h);
+  if(!v)return;const m=v.match(/(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)/i);
+  if(!m){say("Aise likhein: 50x25");return}
+  ls.set(LBL_KEY,{w:Math.min(54,+m[1]),h:+m[2]});say("Label size: "+Math.min(54,+m[1])+" x "+m[2]+" mm");$("lblSizeBtn").textContent="🏷️ Label size: "+lblSize().w+"x"+lblSize().h+" mm";
+}
 let pendBC="";
 /* scan ke baad saaf khidki: naam + QTY, save */
 function invScanDlg(code,row){
@@ -104,6 +146,7 @@ function invScan(code){
   invScanDlg(code,null);
 }
 scanBox($("invScanIn"),invScan);
+$("lblSizeBtn").onclick=lblSizeSet;$("lblSizeBtn").textContent="🏷️ Label size: "+lblSize().w+"x"+lblSize().h+" mm";
 $("invCam").onclick=()=>camScan(invScan);
 $("stAdd").onclick=async()=>{
   const v=$("stIn").value.trim();if(!v)return;
@@ -184,6 +227,7 @@ function stockRender(){
     const bx=document.createElement("input");bx.placeholder="Box";bx.value=boxOf(s);bx.style.cssText="flex:none;width:76px;font-size:18px;padding:6px;margin:0;text-align:center";bx.onchange=()=>boxSet(s,bx.value.trim());t.append(bx);
     const nm=document.createElement("span");nm.textContent=stName(s);t.append(nm);
     if(canSay){const sp=sm("🔊",()=>speakSentence(LOWSYS,{items:[s.name+(s.brand?" "+s.brand:"")]},s.name));sp.style.background="#1d5fb4";t.append(sp)}
+    {const lb=sm("🏷️",()=>labelPrint(s));lb.style.background="#0f766e";lb.title="Barcode label";t.append(lb)}
     const x=document.createElement("button");x.className="x";x.textContent="✕";
     x.onclick=async()=>{if(!x.dataset.s){x.dataset.s=1;x.textContent="?";setTimeout(()=>{x.dataset.s="";x.textContent="✕"},3000);return}
       try{await db("stock?name=eq."+enc(s.name)+"&brand=eq."+enc(s.brand||""),{method:"DELETE"});await logStock([{name:s.name,brand:s.brand||"",delta:-s.qty,why:"delete"}]);stk=stk.filter(z=>z!==s);ownRender(true)}catch(e){say("Nahi mita: "+e.message)}};
