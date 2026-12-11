@@ -1,6 +1,6 @@
 "use strict";
 /* ===== Workshop Bill: core (login, bill screen, tabs, print, awaaz, offline) ===== */
-const VER=27;
+const VER=28;
 const SUPA="https://nkfxdznmzsrsircqutda.supabase.co";
 const ANON="sb_publishable_IpyjtvFcq_gEgw4w5TBhyg_i4uOpJ6O";
 const M_TR="gpt-4o-transcribe",M_CH="gpt-4o-mini";
@@ -155,7 +155,7 @@ function saveJobs(){if(ME)ls.set("jobs_"+ME.shop_id,{list:jobs,ji})}
 const keep=()=>{cj.saved=false;readFields();saveJobs()};
 function switchTo(i){readFields();ji=i;cj=jobs[i];writeFields();saveJobs();render()}
 const jobEmpty=j=>!j.bike&&!j.work.length&&!j.parts.length&&!j.name&&!j.phone;
-function addJob(){if(jobEmpty(cj)){say("Yeh tab pehle se khali hai");return}readFields();jobs.push(newJob());switchTo(jobs.length-1)}
+function addJob(){if(busyNow())return;if(jobEmpty(cj)){say("Yeh tab pehle se khali hai");return}readFields();jobs.push(newJob());switchTo(jobs.length-1)}
 function closeJob(){
   jobs.splice(ji,1);if(!jobs.length)jobs.push(newJob());
   ji=Math.min(ji,jobs.length-1);cj=jobs[ji];writeFields();saveJobs();render();
@@ -165,9 +165,9 @@ function renderTabs(){
   jobs.forEach((j,i)=>{
     const b=document.createElement("button");b.className="tab"+(i===ji?" on":"");
     const t=document.createElement("span");t.textContent=(j.editId?"✏️ ":"")+((i===ji?cj.bike:j.bike)||"New Bikes");b.append(t);
-    b.onclick=()=>{if(i!==ji)switchTo(i)};
+    b.onclick=()=>{if(i!==ji&&!busyNow())switchTo(i)};
     if(i===ji){const c=document.createElement("span");c.className="cl";c.textContent="✕";
-      c.onclick=e=>{e.stopPropagation();
+      c.onclick=e=>{e.stopPropagation();if(busyNow())return;
         if(jobEmpty(cj)||c.dataset.s){closeJob();return}
         c.dataset.s=1;c.textContent="Pakka?";setTimeout(()=>{c.dataset.s="";c.textContent="✕"},3000)};
       b.append(c)}
@@ -334,12 +334,18 @@ async function syncPending(){
 window.addEventListener("online",()=>{if(S&&ME&&pendList().length)loadBills().catch(()=>{})});
 
 let saveBusy=false;
-async function saveBill(){
+async function saveBill(job){
   if(saveBusy){say("Save ho raha hai, intezar karein...");return false}
   saveBusy=true;
-  try{return await saveBill2()}finally{saveBusy=false}
+  try{
+    /* print ke dauran tab badal gaya ho to wapas usi bike par aao jis ka bill hai */
+    if(job&&job!==cj){if(!jobs.includes(job)){say("Ye bike ka tab band ho chuka hai");return false}switchTo(jobs.indexOf(job))}
+    return await saveBill2();
+  }finally{saveBusy=false}
 }
+const busyNow=()=>{if(saveBusy||printBusy){say("Bill save/print ho raha hai, ek second ruk jayein...");return true}return false};
 async function saveBill2(){
+  const job=cj;
   if(!cj.work.length&&!cj.parts.length){say("Pehle kaam ya parts daalein");return false}
   if(cj.saved)return true;
   /* edit wala purana bill ab maujood hi nahi (mita diya gaya) to ye naya bill hai */
@@ -347,33 +353,40 @@ async function saveBill2(){
   readFields();
   const tt=total(),dc=discV(),pv=prevV(),pay=tt-dc+pv,paid=paidV();
   const row={bike:cj.bike.trim(),work:strip(cj.work),parts:strip(cj.parts),total:tt,discount:dc,prev_due:pv,paid,cust_name:cj.name.trim(),cust_phone:cj.phone.trim(),next_service:cj.nextS?addD(cj.nextS):null};
-  if(cj.editId){
-    const old=bills.find(b=>b.id===cj.editId);if(old)await stockApply(old.parts,1,"edit");
-    const upd=await db("bills?id=eq."+cj.editId,{method:"PATCH",headers:{Prefer:"return=representation"},body:JSON.stringify(row)});
+  const jparts=job.parts.map(x=>({...x})),editId=job.editId;
+  if(editId){
+    const old=bills.find(b=>b.id===editId);if(old)await stockApply(old.parts,1,"edit");
+    const upd=await db("bills?id=eq."+editId,{method:"PATCH",headers:{Prefer:"return=representation"},body:JSON.stringify(row)});
     if(!upd||!upd.length){
       if(old)await stockApply(old.parts,-1,"edit");
-      cj.editId=null;cj.prevKeep=0;saveJobs();
+      job.editId=null;job.prevKeep=0;saveJobs();
       throw new Error("Purana bill nahi mila. Dobara Save dabayein, naya bill ban jayega");
     }
-    await stockApply(cj.parts,-1,"sale");
+    await stockApply(jparts,-1,"sale");
   }else{
-    const o2=cj.parts.filter(p=>p.o).map(x=>({bike:row.bike,item:x.n,shop:x.s||"",price:x.p}));
+    const o2=jparts.filter(p=>p.o).map(x=>({bike:row.bike,item:x.n,shop:x.s||"",price:x.p}));
     const moveIds=pv>0?bikeBills().filter(b=>due(b)>0).map(b=>b.id):[];
-    const parts=strip(cj.parts);
+    const parts=strip(jparts);
     try{await postNew(row,o2,moveIds,parts)}
     catch(e){
       if(!isNet(e))throw e;
       const q=pendList();q.push({row,outs:o2,moveIds,parts,ts:Date.now()});ls.set(pendKey(),q);
       stockLocal(parts);
       say("Internet nahi hai. Bill phone mein save hui, net aate hi chali jayegi");
-      finishJob();bills=[...pendBills(),...bills.filter(b=>!b.pending)];render();return true;
+      finishJob(job);bills=[...pendBills(),...bills.filter(b=>!b.pending)];render();return true;
     }
   }
-  finishJob();
+  finishJob(job);
   try{await loadBills()}catch(e){}
   return true;
 }
-function finishJob(){closeJob()}
+/* sirf wohi tab band karo jis ka bill save hua, chahe us waqt koi aur tab khula ho */
+function finishJob(job){
+  job=job||cj;const i=jobs.indexOf(job);if(i<0)return;
+  if(job===cj){closeJob();return}
+  jobs.splice(i,1);if(!jobs.length){jobs.push(newJob());cj=jobs[0];writeFields()}
+  ji=Math.max(0,jobs.indexOf(cj));cj=jobs[ji];saveJobs();render();
+}
 
 /* ---------- screen ---------- */
 function list(el,arr){
@@ -552,6 +565,11 @@ const billText=b=>{
   L.push("Shukriya!");return L.join("\n");
 };
 function editBill(x){
+  if(busyNow())return;
+  const open=jobs.findIndex(j=>j.editId===x.id);
+  if(open>=0){switchTo(open);say("Ye bill pehle se khula hai");window.scrollTo(0,0);return}
+  /* chalti hui bike ka data na mite: purana bill naye tab mein kholo */
+  if(!jobEmpty(cj)){readFields();jobs.push(newJob());ji=jobs.length-1;cj=jobs[ji]}
   cj.bike=x.bike||"";cj.work=x.work.map(i=>({...i}));cj.parts=x.parts.map(i=>({...i}));
   cj.name=x.cust_name||"";cj.phone=x.cust_phone||"";cj.disc=x.discount?String(x.discount):"";
   const pay=net(x)+(x.prev_due||0);cj.paid=x.paid!=null&&x.paid<pay?String(x.paid):"";
@@ -761,8 +779,9 @@ $("print").onclick=async()=>{
   if(printBusy||saveBusy){say("Ek minute, pichhla kaam chal raha hai...");return}
   printBusy=true;
   try{
+    const job=cj;readFields();
     say("Printer se jud raha hai...");await printCV(drawBill());
-    try{await saveBill();say("Bill print aur save ho gayi ✔")}catch(e){say("Print ho gaya, lekin save nahi hui: "+e.message)}
+    try{printBusy=false;if(await saveBill(job))say("Bill print aur save ho gayi ✔")}catch(e){say("Print ho gaya, lekin save nahi hui: "+e.message)}
   }catch(e){say(e&&e.name==="NotFoundError"?"Printer chuna nahi gaya":"Print nahi hua: "+(e.message||e))}
   finally{printBusy=false}
 };
