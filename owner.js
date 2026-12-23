@@ -115,14 +115,22 @@ async function labelPrint(s){
   }
   const cv=labelPNG(s,code);
   const blob=await new Promise(r=>cv.toBlob(r,"image/png"));
-  const name="label-"+code+".png",file=new File([blob],name,{type:"image/png"});
-  /* tasveer share karein: Bixolon Label Artist (ya koi bhi printer app) chunein */
-  if(navigator.canShare&&navigator.canShare({files:[file]})){
-    try{await navigator.share({files:[file],title:stName(s)});say("Label tasveer bhej di ✔");return}
-    catch(e){if(e&&e.name==="AbortError")return}
-  }
-  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();a.remove();
-  say("Label tasveer phone mein save ho gayi. Label Artist → Gallery se chhapein");
+  const name="label-"+code+".png",file=new File([blob],name,{type:"image/png"}),url=URL.createObjectURL(blob);
+  /* label dikhao, phir Share / Save button (share ke liye taaza tap zaroori hai) */
+  const ov=document.createElement("div");ov.style.cssText="position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:99;display:flex;align-items:center;justify-content:center;padding:14px";
+  const c=document.createElement("div");c.className="card";c.style.cssText="width:100%;max-width:460px;margin:0;text-align:center";
+  const im=document.createElement("img");im.src=url;im.style.cssText="width:100%;border:1px solid #ccc;border-radius:8px;background:#fff";
+  const sh=document.createElement("button");sh.className="big g";sh.textContent="📤 Share (Label Artist chunein)";
+  const sv=document.createElement("button");sv.className="big b";sv.textContent="💾 Phone mein save karein";
+  const cl=document.createElement("button");cl.className="big k";cl.textContent="✕ Band karein";
+  const close=()=>{ov.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)};
+  sh.onclick=async()=>{
+    if(!(navigator.canShare&&navigator.canShare({files:[file]}))){say("Is phone par share nahi chal raha, Save dabayein");return}
+    try{await navigator.share({files:[file]});close()}catch(e){if(!(e&&e.name==="AbortError"))say("Share nahi hua: "+(e.message||e))}
+  };
+  sv.onclick=()=>{const a=document.createElement("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();say("Save ho gayi. Label Artist → Gallery (photos) se chunein");close()};
+  cl.onclick=close;
+  c.append(im,sh,sv,cl);ov.append(c);document.body.append(ov);
 }
 function lblSizeSet(){
   const c=lblSize(),v=prompt("Label ka size (mm mein) chaurai x lambai, jaise 50x25",c.w+"x"+c.h);
