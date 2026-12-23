@@ -83,6 +83,29 @@ function labelZPL(s,code,copies){
    +(bx?"^FO"+pad+","+(y2+bh+28)+"^A0N,"+bxs+","+bxs+"^FDBox: "+bx+"^FS":"")
    +"^PQ"+copies+"^XZ";
 }
+/* Code128-B barcode: har code ki lakeerein (bar/space ki chaurai) */
+const C128=["212222","222122","222221","121223","121322","131222","122213","122312","132212","221213","221312","231212","112232","122132","122231","113222","123122","123221","223211","221132","221231","213212","223112","312131","311222","321122","321221","312212","322112","322211","212123","212321","232121","111323","131123","131321","112313","132113","132311","211313","231113","231311","112133","112331","132131","113123","113321","133121","313121","211331","231131","213113","213311","213131","311123","311321","331121","312113","312311","332111","314111","221411","431111","111224","111422","121124","121421","141122","141221","112214","112412","122114","122411","142112","142211","241211","221114","413111","241112","134111","111242","121142","121241","114212","124112","124211","411212","421112","421211","212141","214121","412121","111143","111341","131141","114113","114311","411113","411311","113141","114131","311141","411131","211412","211214","211232","2331112"];
+function c128(txt){
+  const v=[104];for(const ch of txt){const c=ch.charCodeAt(0);v.push((c>=32&&c<127)?c-32:0)}
+  let sum=104;for(let i=1;i<v.length;i++)sum+=v[i]*i;v.push(sum%103);v.push(106);
+  return v.map(x=>C128[x]).join("");
+}
+function labelPNG(s,code){
+  const {w,h}=lblSize(),W=Math.round(w*8),H=Math.round(h*8),pad=12;
+  const cv=document.createElement("canvas");cv.width=W;cv.height=H;
+  const g=cv.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,W,H);g.fillStyle="#000";g.textBaseline="top";
+  const fs=H>=180?26:20,bx=boxOf(s);
+  g.font="bold "+fs+"px sans-serif";g.textAlign="left";
+  g.fillText(cap(s.name)+(s.brand?" ("+cap(s.brand)+")":""),pad,pad,W-pad*2);
+  const pat=c128(code),units=[...pat].reduce((a,c)=>a+(+c),0)+20;
+  const mod=Math.max(1,Math.floor((W-pad*2)/units)),bw=units*mod;
+  const top=pad+fs+8,bh=Math.max(30,H-top-(bx?fs+28:fs+12)-pad);
+  let x=Math.round((W-bw)/2)+10*mod,bar=true;
+  for(const c of pat){const ww=(+c)*mod;if(bar)g.fillRect(x,top,ww,bh);x+=ww;bar=!bar}
+  g.font=(fs-6)+"px monospace";g.textAlign="center";g.fillText(code,W/2,top+bh+4);
+  if(bx){g.font="bold "+(fs-4)+"px sans-serif";g.textAlign="left";g.fillText("Box: "+bx,pad,top+bh+fs);}
+  return cv;
+}
 async function labelPrint(s){
   let code=s.barcode;
   if(!code){
@@ -90,12 +113,16 @@ async function labelPrint(s){
     try{await patchStock(s,{barcode:code});s.barcode=code}
     catch(e){say("Barcode save nahi hua: "+e.message);return}
   }
-  const n=prompt(stName(s)+"\nBarcode: "+code+"\n\nKitne label chhapne hain?","1");
-  if(n===null)return;
-  const copies=Math.min(200,Math.max(1,Math.round(+n)||1));
-  const b64=btoa(labelZPL(s,code,copies));
-  say("Label RawBT ko bheja: "+copies+" label");
-  location.href="intent:base64,"+b64+"#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;end;";
+  const cv=labelPNG(s,code);
+  const blob=await new Promise(r=>cv.toBlob(r,"image/png"));
+  const name="label-"+code+".png",file=new File([blob],name,{type:"image/png"});
+  /* tasveer share karein: Bixolon Label Artist (ya koi bhi printer app) chunein */
+  if(navigator.canShare&&navigator.canShare({files:[file]})){
+    try{await navigator.share({files:[file],title:stName(s)});say("Label tasveer bhej di ✔");return}
+    catch(e){if(e&&e.name==="AbortError")return}
+  }
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();a.remove();
+  say("Label tasveer phone mein save ho gayi. Label Artist → Gallery se chhapein");
 }
 function lblSizeSet(){
   const c=lblSize(),v=prompt("Label ka size (mm mein) chaurai x lambai, jaise 50x25",c.w+"x"+c.h);
