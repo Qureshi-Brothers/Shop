@@ -93,17 +93,17 @@ function c128(txt){
 function labelPNG(s,code){
   const {w,h}=lblSize(),W=Math.round(w*8),H=Math.round(h*8),pad=12;
   const cv=document.createElement("canvas");cv.width=W;cv.height=H;
-  const g=cv.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,W,H);g.fillStyle="#000";g.textBaseline="top";
-  const fs=H>=180?26:20,bx=boxOf(s);
-  g.font="bold "+fs+"px sans-serif";g.textAlign="left";
-  g.fillText(cap(s.name)+(s.brand?" ("+cap(s.brand)+")":""),pad,pad,W-pad*2);
+  const g=cv.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,W,H);g.fillStyle="#000";g.textBaseline="top";g.textAlign="center";
+  const fs=H>=180?26:20,cs=fs-6,bx=boxOf(s);
+  const nm=cap(s.name)+(s.brand?" ("+cap(s.brand)+")":"")+(bx?"  · Box "+bx:"");
   const pat=c128(code),units=[...pat].reduce((a,c)=>a+(+c),0)+20;
   const mod=Math.max(1,Math.floor((W-pad*2)/units)),bw=units*mod;
-  const top=pad+fs+8,bh=Math.max(30,H-top-(bx?fs+28:fs+12)-pad);
+  const top=pad,bh=Math.max(30,H-top-cs-6-fs-10-pad);
   let x=Math.round((W-bw)/2)+10*mod,bar=true;
   for(const c of pat){const ww=(+c)*mod;if(bar)g.fillRect(x,top,ww,bh);x+=ww;bar=!bar}
-  g.font=(fs-6)+"px monospace";g.textAlign="center";g.fillText(code,W/2,top+bh+4);
-  if(bx){g.font="bold "+(fs-4)+"px sans-serif";g.textAlign="left";g.fillText("Box: "+bx,pad,top+bh+fs);}
+  g.font=cs+"px monospace";g.fillText(code,W/2,top+bh+4);
+  /* item ka naam neeche, beech mein */
+  g.font="bold "+fs+"px sans-serif";g.fillText(nm,W/2,H-pad-fs,W-pad*2);
   return cv;
 }
 async function labelPrint(s){
